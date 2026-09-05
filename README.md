@@ -4,6 +4,16 @@
 
 A small, always-on-top Windows overlay that displays live Codex context-window usage and the quota windows currently reported for the signed-in Codex account.
 
+## Screenshots
+
+Expanded mode:
+
+![Codex Usage Overlay expanded mode](docs/images/overlay-expanded.jpg)
+
+Compact mode:
+
+![Codex Usage Overlay compact mode](docs/images/overlay-compact.jpg)
+
 ## Features
 
 - Context-window usage for the most recently active local Codex session
