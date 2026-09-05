@@ -1,0 +1,18 @@
+# Build output is published through GitHub Releases.
+CodexUsageOverlay.exe
+*.pdb
+bin/
+obj/
+dist/
+
+# Verification and editor state
+.verify-data/
+.vs/
+*.user
+*.suo
+*.tmp
+
+# Never publish local Codex data or overlay preferences.
+*.jsonl
+usage-overlay-exe.json
+.codex/

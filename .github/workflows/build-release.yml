@@ -1,0 +1,64 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build executable
+        shell: powershell
+        run: .\build.ps1
+
+      - name: Run verification
+        shell: powershell
+        run: .\verify.ps1
+
+      - name: Package Windows build
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item CodexUsageOverlay.exe, README.md, LICENSE -Destination dist
+          Compress-Archive -Path dist\CodexUsageOverlay.exe, dist\README.md, dist\LICENSE -DestinationPath dist\CodexUsageOverlay-windows.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath dist\CodexUsageOverlay-windows.zip).Hash.ToLowerInvariant()
+          "$hash *CodexUsageOverlay-windows.zip" | Set-Content -LiteralPath dist\SHA256SUMS.txt -Encoding Ascii
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodexUsageOverlay-windows
+          path: |
+            dist/CodexUsageOverlay-windows.zip
+            dist/SHA256SUMS.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified build
+        uses: actions/download-artifact@v4
+        with:
+          name: CodexUsageOverlay-windows
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/CodexUsageOverlay-windows.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
