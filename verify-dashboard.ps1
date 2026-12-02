@@ -135,7 +135,33 @@ $view = $overlayType.GetField('view', $instanceFlags).GetValue($form)
 $scroll = $overlayType.GetField('scroll', $instanceFlags).GetValue($form)
 $rectMethod = $view.GetType().GetMethod('ScaleBounds', $instanceFlags)
 $fontMethod = $view.GetType().GetMethod('FontFor', $instanceFlags)
-$display = [Drawing.Rectangle]::new(0,0,2560,1600)
+# WinForms limits top-level windows to the real desktop even on a headless
+# runner. Pass the working area as the app does, so tall views can scroll.
+$display = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+Write-Host "Verifying dashboard on $display"
+function Get-ReachableBounds($layout) {
+    $canvas = $rectMethod.Invoke($view, @([Drawing.Rectangle]::new(0,0,$layout.Width,$layout.Height)))
+    $viewport = $view.ClientRectangle
+    if (!$form.ClientRectangle.Contains($view.Bounds) -or $canvas.Width -ne $viewport.Width) {
+        throw "Clipped viewport: $($view.Bounds) in $($form.ClientRectangle)"
+    }
+    foreach ($button in $form.Controls) {
+        if ($button -is [Windows.Forms.Button] -and !$viewport.Contains($button.Bounds)) {
+            throw "Offscreen button: $($button.AccessibleName)"
+        }
+    }
+    if ($canvas.Height -gt $viewport.Height) {
+        $travel = $scroll.Maximum - $scroll.LargeChange + 1
+        if (!$form.ClientRectangle.Contains($scroll.Bounds) -or $scroll.Left -ne $viewport.Right -or
+            $viewport.Height + $travel -ne $canvas.Height) { throw 'Unreachable scroll content.' }
+        $scroll.Value = $travel
+        if ($view.GetType().GetField('OffsetY', $instanceFlags).GetValue($view) -ne $travel) {
+            throw 'Scroll did not reach the last row.'
+        }
+        $scroll.Value = 0
+    }
+    return $canvas
+}
 $savedCulture = [Threading.Thread]::CurrentThread.CurrentUICulture
 try {
     foreach ($language in 'en-US','zh-TW') {
@@ -166,7 +192,9 @@ try {
         foreach ($mode in [Enum]::GetValues($modeType)) {
             foreach ($factor in 0.75, 1.0, 1.35, 1.6, 2.025) {
                 $null = $present.Invoke($form, @($reports, $mode, [single]$factor, $display))
-                $marks = $view.GetType().GetField('View', $instanceFlags).GetValue($view).Marks
+                $layout = $view.GetType().GetField('View', $instanceFlags).GetValue($view)
+                $canvas = Get-ReachableBounds $layout
+                $marks = $layout.Marks
                 if ($mode -ne $modeType::Minimal) {
                     foreach ($provider in 'Claude','Antigravity') {
                         $expected = if ($provider -eq 'Claude') {'27.1%'} else {'14.2%'}
@@ -178,7 +206,8 @@ try {
                 $textRects = New-Object 'System.Collections.Generic.List[System.Drawing.Rectangle]'
                 foreach ($mark in $marks) {
                     $rect = $rectMethod.Invoke($view,@($mark.Bounds))
-                    if (!$form.ClientRectangle.Contains($rect)) { throw 'Content outside window.' }
+                    $bounds = if ($mark.Bounds.Top -lt $dashboardType::Header) { $view.ClientRectangle } else { $canvas }
+                    if (!$bounds.Contains($rect)) { throw "Offscreen content ($mode, $language, $factor): $rect in $bounds" }
                     if ($mark.Text) {
                         $face = $fontMethod.Invoke($view,@($mark))
                         $measure = [Windows.Forms.TextRenderer]::MeasureText($mark.Text, $face, [Drawing.Size]::Empty,
@@ -207,6 +236,7 @@ try {
     $small = [Drawing.Rectangle]::new(-800,0,800,600)
     $null = $present.Invoke($form, @($reports, $modeType::Full, [single]2.4, $small))
     if (!$small.Contains($form.Bounds) -or $scroll.Maximum -lt $scroll.LargeChange) { throw 'Low resolution scroll/fit failed.' }
+    $null = Get-ReachableBounds ($view.GetType().GetField('View', $instanceFlags).GetValue($view))
     $null = $present.Invoke($form, @($reports, $modeType::Minimal, [single]2.4, $small))
     if (!$small.Contains($form.Bounds) -or $form.Height -gt [math]::Ceiling(34 * 2.4)) { throw 'Minimal strip outside display.' }
     Save-Preview $settings 'settings'
