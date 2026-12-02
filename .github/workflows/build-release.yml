@@ -30,9 +30,18 @@ jobs:
       - name: Package Windows build
         shell: powershell
         run: |
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item CodexUsageOverlay.exe, README.md, LICENSE -Destination dist
-          Compress-Archive -Path dist\CodexUsageOverlay.exe, dist\README.md, dist\LICENSE -DestinationPath dist\CodexUsageOverlay-windows.zip -Force
+          $version = [version](Get-Item .\CodexUsageOverlay.exe).VersionInfo.FileVersion
+          $tag = 'v' + $version.ToString(3)
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) {
+            throw "Release tag must match executable version $tag"
+          }
+          New-Item -ItemType Directory -Path dist\docs\images -Force | Out-Null
+          Copy-Item docs\CTX.md -Destination dist\docs
+          Copy-Item docs\images\usage-expanded.png, docs\images\usage-compact.png, docs\images\usage-minimal.png -Destination dist\docs\images
+          Compress-Archive -Path CodexUsageOverlay.exe, README.md, LICENSE, SECURITY.md, CHANGELOG.md, dist\docs -DestinationPath dist\CodexUsageOverlay-windows.zip -Force
+          if (Test-Path -LiteralPath "docs\releases\$tag.md") {
+            Copy-Item -LiteralPath "docs\releases\$tag.md" -Destination dist\release-notes.md
+          }
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath dist\CodexUsageOverlay-windows.zip).Hash.ToLowerInvariant()
           "$hash *CodexUsageOverlay-windows.zip" | Set-Content -LiteralPath dist\SHA256SUMS.txt -Encoding Ascii
 
@@ -43,6 +52,7 @@ jobs:
           path: |
             dist/CodexUsageOverlay-windows.zip
             dist/SHA256SUMS.txt
+            dist/release-notes.md
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -61,4 +71,9 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/CodexUsageOverlay-windows.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        shell: bash
+        run: |
+          notes=(--generate-notes)
+          if [[ -f dist/release-notes.md ]]; then notes=(--notes-file dist/release-notes.md); fi
+          gh release create "$GITHUB_REF_NAME" dist/CodexUsageOverlay-windows.zip dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Codex Usage Overlay for Windows $GITHUB_REF_NAME" "${notes[@]}"

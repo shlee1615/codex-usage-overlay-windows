@@ -1,59 +1,91 @@
 # Codex Usage Overlay for Windows
 
-> Unofficial community project. Not affiliated with or endorsed by OpenAI.
+> Unofficial community project. Not affiliated with OpenAI, Anthropic, or Google.
 
-A small, always-on-top Windows overlay that displays live Codex context-window usage and the quota windows currently reported for the signed-in Codex account.
+An always-on-top Windows overlay for **Codex, Claude Code and Google Antigravity**. Context (CTX) is shown as **used**. Account quotas are shown as **remaining**. All three services can be visible at once.
+
+[Download for Windows](https://github.com/shlee1615/codex-usage-overlay-windows/releases/latest) · [CTX setup](docs/CTX.md#english) · [繁體中文](#中文說明) · [CTX 設定教學](docs/CTX.md#繁體中文)
 
 ## Screenshots
 
-Expanded mode:
+These are the v1.7 Windows views in English, using **sample data**. Double-click to cycle through the views.
 
-![Codex Usage Overlay expanded mode](docs/images/overlay-expanded.jpg)
+**Expanded · 完整** — Context used, quotas remaining and local reset times.
 
-Compact mode:
+<img src="docs/images/usage-expanded.png" width="434" alt="Expanded mode: context and quota bars with reset times for three services">
 
-![Codex Usage Overlay compact mode](docs/images/overlay-compact.jpg)
+**Compact · 精簡** — Compare CTX, 5-hour and 7-day limits at a glance.
+
+<img src="docs/images/usage-compact.png" width="478" alt="Compact mode: CTX used, 5h left and 7d left by service and quota pool">
+
+**Minimal · 極簡** — One line of weekly quotas. G = Gemini and C/G = Claude / GPT, both under Antigravity.
+
+<img src="docs/images/usage-minimal.png" width="667" alt="Minimal mode: weekly quotas on one line, including both Antigravity pools">
 
 ## Features
 
 - Context-window usage for the most recently active local Codex session
 - Live ChatGPT/Codex quota percentages and reset times
 - Session-event fallback when live quota data is temporarily unavailable
-- Expanded and compact layouts
+- Claude account-wide limits and model-specific limits when reported
+- Separate Antigravity quota pools, including Gemini and Claude / GPT
+- Expanded, compact and one-line minimal layouts
+- Interface language (Windows default, Traditional Chinese, English) and live transparency preview (0–75%)
 - Adjustable interface scale from 75% to 160%
 - Multi-monitor position recovery and a system-tray menu
-- Three-second refresh interval
+- Per-service visibility, CLI path overrides, and manual refresh using ↻ or F5
 - No telemetry and no API key required
 
 ## Requirements
 
 - Windows 10 or Windows 11
 - .NET Framework 4.x
-- Codex Desktop or Codex CLI installed
-- A signed-in Codex account for live quota data
+- For each service you turn on, sign in through its local client. The overlay cannot tell whether a website or desktop app uses the same account.
+
+| Service | Required client | Quota source | Refresh |
+| --- | --- | --- | --- |
+| Codex | Codex Desktop or Codex CLI | App Server, general `codex` bucket | 3 seconds |
+| Claude | Claude Code CLI (`claude.exe` 2.1.273+) | Built-in `/usage`, used subtracted from 100 | 3 minutes |
+| Antigravity | Antigravity CLI (`agy.exe` 1.4.8+) | Built-in `/usage`, remaining as reported | 3 minutes |
+
+These are the CLI version checks used by the overlay. A desktop-only Claude or Antigravity installation is not enough. Each CLI must return subscription limits for `/usage`. An Antigravity “Claude / GPT” row is a Google quota, **not** part of the Claude account above it.
 
 API-key-only Codex sessions may not expose ChatGPT subscription quota information. The overlay will still use locally available session token-count events when possible.
 
 ## Install
 
-1. Open this repository's **Releases** page.
-2. Download the Windows ZIP and its `SHA256SUMS.txt` file.
-3. Verify the ZIP hash if desired, then extract it.
+1. Open the [latest release](https://github.com/shlee1615/codex-usage-overlay-windows/releases/latest).
+2. Under **Assets**, download `CodexUsageOverlay-windows.zip` and `SHA256SUMS.txt`. The “Source code” archives do not include the executable.
+3. Compare `Get-FileHash .\CodexUsageOverlay-windows.zip -Algorithm SHA256` in PowerShell with the checksum. Extract the ZIP into a folder you control. When upgrading, close the old overlay and keep the same executable path.
 4. Run `CodexUsageOverlay.exe`.
 
 The executable is currently unsigned, so Windows SmartScreen may show an unknown-publisher warning. If you do not want to run an unsigned community binary, build it from source instead.
 
-Only one overlay instance runs at a time. Launching it again brings the existing window to the foreground.
+Only one overlay instance runs at a time. Launching it again brings the existing window to the foreground. To include the overlay in the taskbar and Alt+Tab, launch it with `--taskbar`.
+
+## Controls
+
+Open the sliders button to choose services, change text size or locate the two CLI executables. Unchecked services stop being queried. Use only trusted, official binaries. Double-click the overlay to switch modes. Drag it to reposition it. Hover over a quota for its source, query time and reset time in local time. A tilde (~) or “Session” marks historical Codex data. Missing values stay blank. Failed Claude or Antigravity queries are retried after 15 minutes or on manual refresh.
+
+The mode button and double-click cycle through **Expanded → Compact → Minimal**. Settings and the right-click menu let you pick a view directly. Minimal shows weekly quotas only, not CTX or scoped Claude limits. Antigravity reports separate pools, not a shared total. Equal percentages appear once. Otherwise G = Gemini and C/G = Claude / GPT. A dash means unavailable, not zero. Hover for each pool’s reset time.
+
+Save applies the language and mode immediately. Scale and transparency preview as you adjust them. Cancel restores the original settings. Transparency applies only to the overlay, not its settings; 0% is opaque.
+
+## Optional Claude / Antigravity context
+
+Account quotas need no status line. For CTX, open Settings and use the **Optional CTX** buttons. Follow the [setup and verification guide](docs/CTX.md#english) to back up and merge each CLI’s `statusLine`. CTX follows the **last interactive CLI session to report**, not desktop or web chats. Compact and Expanded show it; Minimal only shows weekly quotas.
 
 ## Privacy
 
-The overlay is designed to remain local:
+The overlay processes data locally. Each enabled CLI can contact its own service using its normal sign-in:
 
 - It scans `%USERPROFILE%\.codex\sessions\**\*.jsonl` but only parses `event_msg` entries whose payload type is `token_count`.
 - It starts the locally installed `codex app-server` process and calls the documented `account/rateLimits/read` method for current account quota data.
 - It does not request, store, or transmit an API key.
 - It does not save prompts, responses, hidden reasoning, or session contents.
-- It stores only window position, compact-mode state, and interface scale in `%USERPROFILE%\.codex\usage-overlay-exe.json`.
+- It reads the built-in CLI quota reports without sending an inference prompt. Raw CLI output and identity fields are not displayed or saved by the overlay.
+- It stores window position, mode, language, transparency, scale, enabled services and optional executable paths in `%USERPROFILE%\.codex\usage-overlay-exe.json`.
+- The optional bridge keeps only a percentage and its file timestamp in `%LOCALAPPDATA%\CodexUsageOverlay\*.ctx`. It does not change either client's settings.
 - It contains no analytics or telemetry.
 
 Do not attach complete Codex session files to bug reports. See [SECURITY.md](SECURITY.md) for safe reporting guidance.
@@ -73,18 +105,28 @@ If Codex is installed in a non-standard location, set `CODEX_USAGE_OVERLAY_CODEX
 
 ## Data accuracy and compatibility
 
-- Values can lag by a few seconds and reflect the most recently updated local session.
-- Quota windows that Codex does not currently report are hidden rather than shown as 100% remaining.
+- Quota values reflect the last successful poll, not continuous measurements. The Codex session fallback can be older than the live account data.
+- Absent or expired quota windows are hidden, not assumed to be full. An unknown reset time (including the Unix epoch) does not invalidate an explicitly reported percentage.
 - Context usage and account quota are different metrics and may update at different times.
 - Codex App Server schemas are version-specific. Releases should be tested against current Codex versions.
 
-Codex App Server documentation: <https://learn.chatgpt.com/docs/app-server>
+Provider documentation: [Codex App Server](https://learn.chatgpt.com/docs/app-server), [Claude usage reports](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport), [Antigravity CLI print mode](https://antigravity.google/docs/cli/headless/), [Claude status line](https://code.claude.com/docs/en/statusline), [Antigravity status line](https://antigravity.google/docs/cli/statusline).
 
 ## 中文說明
 
-這是一個非官方、無遙測的 Windows Codex 使用量浮窗，可顯示目前工作階段的 context 使用率，以及 Codex 帳號實際回報的限額與重設時間。
+[下載 Windows 版](https://github.com/shlee1615/codex-usage-overlay-windows/releases/latest) · [三種模式的英文截圖](#screenshots) · [Claude 與 Antigravity 的 CTX 設定教學](docs/CTX.md#繁體中文)
 
-下載 Release ZIP、解壓縮後執行 `CodexUsageOverlay.exe` 即可。程式不需要 API key，也不會保存或上傳提示詞、回答或 session 內容；回報問題時請勿附上完整的 `.codex` session 檔案。
+在下載頁的 Assets 選 `CodexUsageOverlay-windows.zip`，可用 `SHA256SUMS.txt` 核對檔案。解壓縮至固定位置；升級時先關閉舊浮窗，再將新版放回原處。執行檔尚未簽章，也可自行編譯。
+
+執行 `CodexUsageOverlay.exe` 可同時看 Codex、Claude Code、Google Antigravity 的額度。上方滑桿按鈕可選服務、指定 CLI 的位置、選擇跟隨 Windows／繁體中文／English，或預覽字型和透明度（0–75%，0% 不透明）。按「儲存」套用，按「取消」還原。
+
+雙擊依序切換 **完整 → 精簡 → 極簡**，也可從設定或右鍵直接選模式。極簡模式只顯示一行週剩餘額度。Antigravity 的兩個額度池相等時顯示一次，不同時並列 G（Gemini）和 C/G（Claude / GPT），不計算平均值。「—」表示沒有資料，不是 0%。
+
+- **5h、7d 是剩餘額度**，以各家命令列程式登入的帳號為準。Claude 的模型專屬限額會另列。Antigravity 內的 Claude / GPT 屬於 Google 的額度。沒有回報的數字留白。滑鼠停在數字上可看來源與時間。
+- **CTX 是已用的上下文**。Codex 使用最近有資料的本機工作階段。Claude 和 Antigravity 只查帳號額度時不需要改設定。如果也要看互動式 CLI 的 CTX，在浮窗設定中按服務名稱複製 `statusLine`，備份並合併到對應的 CLI 設定檔，再重開 CLI。請保留原有的自訂狀態列。超過 15 分鐘沒收到新資料，CTX 會隱藏。
+- Codex 每 3 秒更新，另兩家額度每 3 分鐘查一次。按 ↻ 或 F5 可立即查詢。若與網站顯示不同，請核對登入帳號、額度群組和更新時間。`~` 或「紀錄」代表 Codex 暫時改用歷史資料。
+
+浮窗沒有遙測，不需輸入 API key，不會保存或上傳提示詞、回答或工作階段內容。回報問題時請勿附上完整的工作階段或帳號檔案。
 
 ## License
 

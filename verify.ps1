@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([string]$PreviewDirectory)
 
 $ErrorActionPreference = 'Stop'
 $assembly = [Reflection.Assembly]::LoadFile((Join-Path $PSScriptRoot 'CodexUsageOverlay.exe'))
@@ -7,47 +7,9 @@ $instanceFlags = [Reflection.BindingFlags]'Instance,NonPublic'
 $overlayType = $assembly.GetType('CodexUsageOverlay.OverlayForm', $true)
 $form = [Activator]::CreateInstance($overlayType)
 $settings = $null
-$testRoot = Join-Path $PSScriptRoot '.verify-data'
-
+$testName = '.verify-' + [Guid]::NewGuid().ToString('N')
+$testRoot = Join-Path $PSScriptRoot $testName
 try {
-    $capture = $overlayType.GetMethod('CaptureBaseLayout', $instanceFlags)
-    $apply = $overlayType.GetMethod('ApplyFontScale', $instanceFlags)
-    $compact = $overlayType.GetMethod('SetCompact', $instanceFlags)
-    $scaleField = $overlayType.GetField('fontScalePercent', $instanceFlags)
-    $expandedField = $overlayType.GetField('expanded', $instanceFlags)
-    $secondaryLabelField = $overlayType.GetField('secondaryLabel', $instanceFlags)
-    $secondaryBarField = $overlayType.GetField('secondaryBar', $instanceFlags)
-    $compactSizeField = $overlayType.GetField('compactBaseClientSize', $instanceFlags)
-    $compactLayout = $overlayType.GetMethod('ApplyCompactQuotaLayout', $instanceFlags)
-
-    $null = $capture.Invoke($form, @())
-    $initial = $form.ClientSize
-    $null = $compactLayout.Invoke($form, [object[]]@($true, $false))
-    $singleQuotaCompactWidth = $compactSizeField.GetValue($form).Width
-    $null = $compactLayout.Invoke($form, [object[]]@($true, $true))
-    $twoQuotaCompactWidth = $compactSizeField.GetValue($form).Width
-    $null = $apply.Invoke($form, [object[]]@(160))
-    $expanded160 = $form.ClientSize
-    $null = $compact.Invoke($form, [object[]]@($true))
-    $compact160 = $form.ClientSize
-
-    $expandedPanel = $expandedField.GetValue($form)
-    $settingsButtons = @($expandedPanel.Controls | Where-Object { $_.GetType().FullName -eq 'CodexUsageOverlay.SettingsButton' })
-    $secondaryLabel = $secondaryLabelField.GetValue($form)
-    $secondaryBar = $secondaryBarField.GetValue($form)
-    $secondaryGap = $secondaryBar.Top - $secondaryLabel.Bottom
-
-    $settingsType = $assembly.GetType('CodexUsageOverlay.SettingsForm', $true)
-    $constructor = $settingsType.GetConstructor([type[]]@([int]))
-    $settings = $constructor.Invoke([object[]]@(125))
-    $settingsScale = $settingsType.GetProperty('FontScalePercent').GetValue($settings, $null)
-
-    if (Test-Path -LiteralPath $testRoot) {
-        $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
-        $expectedTestRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '.verify-data'))
-        if ($resolvedTestRoot -ne $expectedTestRoot) { throw 'Unexpected verification data path.' }
-        Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force
-    }
     $null = New-Item -ItemType Directory -Path $testRoot
 
     $oldGeneralEvent = [ordered]@{
@@ -100,6 +62,7 @@ try {
     [IO.File]::WriteAllText($oldGeneralPath, (($oldGeneralEvent | ConvertTo-Json -Compress -Depth 8) + [Environment]::NewLine), $utf8)
     [IO.File]::WriteAllText($newGeneralPath, (($newGeneralEvent | ConvertTo-Json -Compress -Depth 8) + [Environment]::NewLine), $utf8)
     [IO.File]::WriteAllText($modelPath, (($modelEvent | ConvertTo-Json -Compress -Depth 8) + [Environment]::NewLine), $utf8)
+    [IO.File]::AppendAllText($modelPath, '{"timestamp":"2026-08-13T01:22:00Z","type":"event_msg","payload":{"type":"token_count","info":null}}', $utf8)
     [IO.File]::SetLastWriteTimeUtc($oldGeneralPath, [datetime]'2026-08-13T01:21:00Z')
     [IO.File]::SetLastWriteTimeUtc($newGeneralPath, [datetime]'2026-08-13T01:19:00Z')
     [IO.File]::SetLastWriteTimeUtc($modelPath, [datetime]'2026-08-13T01:20:00Z')
@@ -153,15 +116,6 @@ try {
     $liveSecondaryAvailable = [bool]$liveSnapshotType.GetField('SecondaryAvailable').GetValue($liveSnapshot)
 
     $result = [ordered]@{
-        SettingsButtonCount = $settingsButtons.Count
-        SecondaryLabelBarGap = $secondaryGap
-        SingleQuotaCompactWidth = $singleQuotaCompactWidth
-        TwoQuotaCompactWidth = $twoQuotaCompactWidth
-        InitialSize = $initial.ToString()
-        ExpandedAt160 = $expanded160.ToString()
-        CompactAt160 = $compact160.ToString()
-        AppliedScale = $scaleField.GetValue($form)
-        SettingsInitialScale = $settingsScale
         SelectedContextPercent = $selectedContextPercent
         SelectedQuotaRemaining = $selectedQuotaRemaining
         SelectedQuotaEventTime = $selectedQuotaEventTime.ToString('yyyy-MM-dd HH:mm:ss')
@@ -172,12 +126,6 @@ try {
         LiveSecondaryAvailable = $liveSecondaryAvailable
     }
 
-    if ($result.SettingsButtonCount -ne 1) { throw 'Settings button verification failed.' }
-    if ($result.SecondaryLabelBarGap -lt 6) { throw 'Quota label and progress bar are too close.' }
-    if ($result.SingleQuotaCompactWidth -ge $result.TwoQuotaCompactWidth) { throw 'Compact quota layout did not collapse.' }
-    if ($result.AppliedScale -ne 160) { throw 'Font scale verification failed.' }
-    if ($result.SettingsInitialScale -ne 125) { throw 'Settings dialog verification failed.' }
-    if ($expanded160.Width -le $initial.Width -or $expanded160.Height -le $initial.Height) { throw 'Expanded layout did not scale.' }
     if ($result.SelectedContextPercent -ne 74.2) { throw 'Latest-session context selection failed.' }
     if ($result.SelectedQuotaRemaining -ne 100.0) { throw 'Newest general Codex quota selection failed.' }
     $expectedQuotaUtc = [DateTimeOffset]::Parse('2026-08-13T01:19:00Z').UtcDateTime
@@ -188,6 +136,7 @@ try {
     if ($result.LivePrimaryLabel -ne '7-day quota') { throw 'Live quota window label failed.' }
     if ($result.LiveSecondaryAvailable) { throw 'Missing live quota window should stay hidden.' }
 
+    . (Join-Path $PSScriptRoot 'verify-dashboard.ps1')
     [pscustomobject]$result
 }
 finally {
@@ -195,7 +144,7 @@ finally {
     $form.Dispose()
     if (Test-Path -LiteralPath $testRoot) {
         $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
-        $expectedTestRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '.verify-data'))
+        $expectedTestRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $testName))
         if ($resolvedTestRoot -eq $expectedTestRoot) { Remove-Item -LiteralPath $resolvedTestRoot -Recurse -Force }
     }
 }

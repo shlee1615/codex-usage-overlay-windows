@@ -6,7 +6,7 @@ obj/
 dist/
 
 # Verification and editor state
-.verify-data/
+.verify-*/
 .vs/
 *.user
 *.suo
@@ -15,4 +15,5 @@ dist/
 # Never publish local Codex data or overlay preferences.
 *.jsonl
 usage-overlay-exe.json
+*.ctx
 .codex/
