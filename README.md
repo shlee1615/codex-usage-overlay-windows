@@ -61,9 +61,13 @@ API-key-only Codex sessions may not expose ChatGPT subscription quota informatio
 
 The executable is currently unsigned, so Windows SmartScreen may show an unknown-publisher warning. If you do not want to run an unsigned community binary, build it from source instead.
 
-Only one overlay instance runs at a time. Launching it again brings the existing window to the foreground. To include the overlay in the taskbar and Alt+Tab, launch it with `--taskbar`.
+Only one overlay runs at a time. **Lost the window?** Run `CodexUsageOverlay.exe` again or double-click its tray icon. The existing window returns to the upper center of your primary display and remembers that position. This keeps your mode, scale and transparency. The taskbar and Alt+Tab are enabled by default (`--taskbar` remains valid). Start with `--tray-only` to hide the taskbar entry.
+
+If a second launch cannot confirm a visible window within five seconds, it displays a warning instead of silently exiting. For a read-only check, run `.\CodexUsageOverlay.exe --diagnose | Out-String` in PowerShell. It prints only the process ID and window/display state. A region type of 1 means the window is completely clipped. The overlay checks this automatically and rebuilds invalid shapes without moving a correctly positioned window.
 
 ## Controls
+
+In all three modes, clicking **X**, pressing Alt+F4 or choosing **Exit** opens a confirmation. **Cancel** is selected by default. Press Esc or close the prompt to keep the overlay running.
 
 Open the sliders button to choose services, change text size or locate the two CLI executables. Unchecked services stop being queried. Use only trusted, official binaries. Double-click the overlay to switch modes. Drag it to reposition it. Hover over a quota for its source, query time and reset time in local time. A tilde (~) or “Session” marks historical Codex data. Missing values stay blank. Failed Claude or Antigravity queries are retried after 15 minutes or on manual refresh.
 
@@ -120,7 +124,13 @@ Provider documentation: [Codex App Server](https://learn.chatgpt.com/docs/app-se
 
 執行 `CodexUsageOverlay.exe` 可同時看 Codex、Claude Code、Google Antigravity 的額度。上方滑桿按鈕可選服務、指定 CLI 的位置、選擇跟隨 Windows／繁體中文／English，或預覽字型和透明度（0–75%，0% 不透明）。按「儲存」套用，按「取消」還原。
 
-雙擊依序切換 **完整 → 精簡 → 極簡**，也可從設定或右鍵直接選模式。極簡模式只顯示一行週剩餘額度。Antigravity 的兩個額度池相等時顯示一次，不同時並列 G（Gemini）和 C/G（Claude / GPT），不計算平均值。「—」表示沒有資料，不是 0%。
+三種模式下，點 **X**、按 Alt+F4 或從系統匣選「退出」都會先詢問。預設選「取消」，按 Esc 或關閉確認框也會保留浮窗。選「退出」才會結束程式。
+
+**找不到浮窗？** 再執行一次 `CodexUsageOverlay.exe`，或雙擊系統匣圖示。原本的浮窗會回到主螢幕上方中央並記住位置，保留顯示模式、縮放與透明度。預設可從工作列和 Alt+Tab 找到它；加上 `--tray-only` 啟動可隱藏工作列圖示。
+
+浮窗會自動修復空白或尺寸不符的繪製區域。若再次執行後 5 秒內仍未確認原視窗已顯示，程式會提示你。可在 PowerShell 執行 `.\CodexUsageOverlay.exe --diagnose | Out-String` 檢查，僅輸出程序編號和視窗、螢幕狀態，不含帳號及用量。
+
+雙擊浮窗本身依序切換 **完整 → 精簡 → 極簡**，也可從設定或右鍵直接選模式。極簡模式只顯示一行週剩餘額度。Antigravity 的兩個額度池相等時顯示一次，不同時並列 G（Gemini）和 C/G（Claude / GPT），不計算平均值。「—」表示沒有資料，不是 0%。
 
 - **5h、7d 是剩餘額度**，以各家命令列程式登入的帳號為準。Claude 的模型專屬限額會另列。Antigravity 內的 Claude / GPT 屬於 Google 的額度。沒有回報的數字留白。滑鼠停在數字上可看來源與時間。
 - **CTX 是已用的上下文**。Codex 使用最近有資料的本機工作階段。Claude 和 Antigravity 只查帳號額度時不需要改設定。如果也要看互動式 CLI 的 CTX，在浮窗設定中按服務名稱複製 `statusLine`，備份並合併到對應的 CLI 設定檔，再重開 CLI。請保留原有的自訂狀態列。超過 15 分鐘沒收到新資料，CTX 會隱藏。

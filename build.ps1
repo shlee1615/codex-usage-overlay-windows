@@ -3,7 +3,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$sources = @('CodexUsageOverlay.cs', 'UsageProviders.cs', 'Dashboard.cs', 'OverlayForm.cs') |
+$sources = @('CodexUsageOverlay.cs', 'UsageProviders.cs', 'Dashboard.cs', 'OverlayForm.cs', 'WindowRecovery.cs') |
     ForEach-Object { Join-Path $root $_ }
 $output = Join-Path $root 'CodexUsageOverlay.exe'
 $manifest = Join-Path $root 'app.manifest'

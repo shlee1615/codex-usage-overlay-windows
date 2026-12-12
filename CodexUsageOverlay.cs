@@ -14,23 +14,14 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Windows usage overlay for Codex, Claude and Antigravity")]
 [assembly: AssemblyCompany("Codex Usage Overlay contributors")]
 [assembly: AssemblyProduct("Codex Usage Overlay")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.7.3.0")]
+[assembly: AssemblyFileVersion("1.7.3.0")]
 
 namespace CodexUsageOverlay
 {
     internal static class Program
     {
         private const string MutexName = "Local\\CodexUsageOverlayExe-v1";
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr FindWindow(string className, string windowName);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr window);
-
-        [DllImport("user32.dll")]
-        private static extern bool ShowWindow(IntPtr window, int command);
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
@@ -45,26 +36,50 @@ namespace CodexUsageOverlay
             }
             try { SetProcessDPIAware(); }
             catch { }
-            bool createdNew;
-            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            if (args.Length == 1 && args[0] == "--diagnose")
             {
-                if (!createdNew)
+                Console.WriteLine(WindowRecovery.Diagnostics());
+                return;
+            }
+            // Create both events before electing a UI process. A launch while
+            // the old instance is closing can take over the released mutex.
+            using (var recall = new EventWaitHandle(false, EventResetMode.AutoReset, MutexName + "-Recall"))
+            using (var shown = new EventWaitHandle(false, EventResetMode.ManualReset, MutexName + "-Shown"))
+            using (var mutex = new Mutex(false, MutexName))
+            {
+                try
                 {
-                    IntPtr existing = FindWindow(null, OverlayForm.WindowTitle);
-                    if (existing != IntPtr.Zero)
+                    if (!mutex.WaitOne(0))
                     {
-                        ShowWindow(existing, 5);
-                        SetForegroundWindow(existing);
+                        shown.Reset();
+                        WindowRecovery.AllowActivation();
+                        recall.Set();
+                        int result = WaitHandle.WaitAny(new WaitHandle[] { mutex, shown }, 5000);
+                        if (result == 1) return;
+                        if (result == WaitHandle.WaitTimeout)
+                        {
+                            Environment.ExitCode = 1;
+                            MessageBox.Show(Fields.T(
+                                "The running overlay did not confirm a visible window. Close Codex Usage Overlay from the taskbar or Task Manager, then run it again.",
+                                "執行中的浮窗未能確認視窗已顯示。請從工作列或工作管理員關閉 Codex Usage Overlay，再重新執行。"),
+                                OverlayForm.WindowTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
                     }
-                    return;
                 }
+                catch (AbandonedMutexException) { } // We now own the previous instance's mutex.
 
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                var window = new OverlayForm();
-                // Opt into Alt+Tab / taskbar visibility for easier window discovery.
-                if (Array.IndexOf(args, "--taskbar") >= 0) window.ShowInTaskbar = true;
-                Application.Run(window);
+                try
+                {
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    using (var window = new OverlayForm(recall, shown))
+                    {
+                        window.ShowInTaskbar = Array.IndexOf(args, "--tray-only") < 0;
+                        Application.Run(window);
+                    }
+                }
+                finally { mutex.ReleaseMutex(); }
             }
         }
     }
@@ -217,7 +232,7 @@ namespace CodexUsageOverlay
                     starting = false;
                     lastError = null;
                     protocolState = "Initialize request sent";
-                    WriteLineLocked("{\"method\":\"initialize\",\"id\":" + InitializeRequestId + ",\"params\":{\"clientInfo\":{\"name\":\"codex-usage-overlay\",\"title\":\"Codex Usage Overlay\",\"version\":\"1.7.0\"},\"capabilities\":{\"experimentalApi\":true}}}");
+                    WriteLineLocked("{\"method\":\"initialize\",\"id\":" + InitializeRequestId + ",\"params\":{\"clientInfo\":{\"name\":\"codex-usage-overlay\",\"title\":\"Codex Usage Overlay\",\"version\":\"" + Application.ProductVersion + "\"},\"capabilities\":{\"experimentalApi\":true}}}");
                 }
 
                 Thread reader = new Thread(new ThreadStart(delegate { ReadLoop(process); }));

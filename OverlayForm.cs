@@ -72,21 +72,24 @@ namespace CodexUsageOverlay
         private readonly HeaderButton[] buttons;
         private readonly List<Source> sources = new List<Source>();
         private Preferences config;
-        private Point dragStart;
+        private ExitPrompt exitPrompt;
+        private Point dragStart, settingsAnchor;
         private int scale, lastDpi;
         private Rectangle lastArea;
-        private bool moving;
+        private bool moving, layoutPending;
 
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hwnd);
 
-        public OverlayForm()
+        public OverlayForm() : this(null, null) { }
+
+        internal OverlayForm(System.Threading.WaitHandle recall, System.Threading.EventWaitHandle shown)
         {
             Text = AccessibleName = WindowTitle;
             FormBorderStyle = FormBorderStyle.None;
             BackColor = Dashboard.Background;
             TopMost = true;
-            ShowInTaskbar = false;
+            ShowInTaskbar = true;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
             KeyPreview = true;
@@ -123,28 +126,43 @@ namespace CodexUsageOverlay
             tray.DoubleClick += delegate { ShowHere(); };
             Load += delegate {
                 config = Preferences.Load();
-                if (config.left.HasValue && config.top.HasValue)
-                    Location = new Point(config.left.Value, config.top.Value);
-                else Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - Width - 18, Screen.PrimaryScreen.WorkingArea.Top + 18);
                 scale = config.fontScalePercent;
                 ApplyPreferences();
                 ConfigureSources();
-                Arrange();
-                if (config.right.HasValue) Left = config.right.Value - Width;
-                else if (config.left.HasValue) Left = config.left.Value;
-                Arrange();
+                RestorePosition();
                 tray.Visible = true;
                 Tick(false);
                 timer.Start();
             };
-            timer.Tick += delegate { Tick(false); };
-            FormClosing += delegate {
+            timer.Tick += delegate {
+                // Handle requests on the UI thread, including while minimized.
+                if (recall != null && recall.WaitOne(0) && ShowHere()) shown.Set();
+                Tick(false);
+            };
+            FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                if (e.CloseReason == CloseReason.UserClosing && !ConfirmExit())
+                {
+                    e.Cancel = true;
+                    return;
+                }
                 timer.Stop();
                 foreach (Source source in sources) source.Dispose();
                 Save();
                 tray.Visible = false;
                 LiveQuotaReader.Shutdown();
             };
+        }
+
+        private bool ConfirmExit()
+        {
+            if (exitPrompt != null) return false;
+            var area = Screen.FromControl(this).WorkingArea;
+            using (var dialog = new ExitPrompt(WindowDpi() * Math.Max(100, scale) / 9600f, area))
+            {
+                exitPrompt = dialog;
+                try { return dialog.ShowDialog(this) == DialogResult.OK; }
+                finally { exitPrompt = null; }
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -180,7 +198,7 @@ namespace CodexUsageOverlay
             Opacity = Preferences.OpacityFor(config.transparencyPercent);
             Describe(0, Fields.T("Refresh now (F5)", "重新整理 (F5)"));
             Describe(1, Fields.T("Settings", "設定"));
-            Describe(3, Fields.T("Exit", "關閉"));
+            Describe(3, Fields.T("Exit…", "退出…"));
         }
 
         private void PopulateMenu()
@@ -200,7 +218,7 @@ namespace CodexUsageOverlay
             }
             items.Add(new ToolStripSeparator());
             items.Add(Fields.T("Settings", "設定"), null, delegate { Settings(); });
-            items.Add(Fields.T("Exit", "關閉"), null, delegate { Close(); });
+            items.Add(Fields.T("Exit…", "退出…"), null, delegate { Close(); });
         }
 
         private void ConfigureSources()
@@ -236,18 +254,70 @@ namespace CodexUsageOverlay
             DateTime now = DateTime.UtcNow;
             bool changed = false;
             foreach (Source source in sources) changed |= source.Tick(now, refresh);
-            if (changed || lastDpi != WindowDpi() || lastArea != Screen.FromRectangle(Bounds).WorkingArea) Arrange();
+            CheckLayout(changed);
+        }
+
+        private void CheckLayout(bool changed)
+        {
+            if (WindowState == FormWindowState.Minimized || WindowRecovery.Minimized(Handle))
+            {
+                layoutPending = true;
+                return;
+            }
+            Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
+            if (!area.IntersectsWith(Bounds))
+            {
+                MoveForRecall(Screen.PrimaryScreen.WorkingArea);
+                Save();
+                return;
+            }
+            if (changed || layoutPending || lastDpi != WindowDpi() || lastArea != area ||
+                !WindowRecovery.RegionFits(Handle, ClientSize)) Arrange();
+        }
+
+        private void RestorePosition()
+        {
+            Rectangle primary = Screen.PrimaryScreen.WorkingArea;
+            if (config.left.HasValue && config.top.HasValue)
+            {
+                Point saved = new Point(config.left.Value, config.top.Value);
+                if (!Screen.AllScreens.Any(screen => screen.Bounds.Contains(saved)))
+                {
+                    MoveForRecall(primary);
+                    return;
+                }
+                Location = saved;
+                Rectangle area = Screen.FromPoint(saved).WorkingArea;
+                ArrangeIn(area);
+                // A previous right edge can belong to a monitor that moved.
+                if (config.right > area.Left && config.right <= area.Right) Left = config.right.Value - Width;
+                else Left = saved.X;
+                ArrangeIn(area);
+                return;
+            }
+            Location = new Point(primary.Right - Width - 18, primary.Top + 18);
+            ArrangeIn(primary);
         }
 
         private void Arrange()
         {
+            ArrangeIn(Screen.FromRectangle(Bounds).WorkingArea);
+        }
+
+        private void ArrangeIn(Rectangle area)
+        {
             lastDpi = WindowDpi();
-            lastArea = Screen.FromRectangle(Bounds).WorkingArea;
+            lastArea = area;
             Present(sources.Select(s => s.Latest).ToArray(), config.Mode, lastDpi * scale / 9600f, lastArea);
         }
 
         internal void Present(Report[] reports, DisplayMode mode, float factor, Rectangle area)
         {
+            // Minimized windows may have a zero client area. Never derive a
+            // persistent clipping region or a saved position from that state.
+            layoutPending = true;
+            if (WindowState == FormWindowState.Minimized || (IsHandleCreated && WindowRecovery.Minimized(Handle)) ||
+                area.Width <= SystemInformation.VerticalScrollBarWidth || area.Height <= 12) return;
             Dashboard layout = Dashboard.Arrange(reports, mode, DateTime.UtcNow);
             int gutter = SystemInformation.VerticalScrollBarWidth;
             factor = Math.Min(factor, (area.Width - gutter) / (float)layout.Width);
@@ -260,12 +330,13 @@ namespace CodexUsageOverlay
             SuspendLayout();
             bool resized = Width != width || Height != height;
             Bounds = new Rectangle(left, top, width, height);
-            if (resized || Region == null)
+            if (ClientSize.Width <= 0 || ClientSize.Height <= 0)
             {
-                Region old = Region;
-                using (var shape = UsageView.Rounded(ClientRectangle, view.Pixels(12))) Region = new Region(shape);
-                if (old != null) old.Dispose();
+                ResumeLayout();
+                return;
             }
+            if (resized || Region == null || !WindowRecovery.RegionFits(Handle, ClientSize))
+                RestoreShape();
             int header = view.Pixels(Dashboard.Header);
             view.Bounds = new Rectangle(0, 0, view.Pixels(layout.Width), height);
             scroll.Visible = total > height;
@@ -290,9 +361,63 @@ namespace CodexUsageOverlay
                 buttons[i].Bounds = view.ScaleBounds(new Rectangle(layout.Width - 8 - (buttons.Length - i) * Dashboard.ActionWidth,
                     4, Dashboard.ActionWidth, 26));
             ResumeLayout();
+            layoutPending = false;
         }
 
-        private void ShowHere() { Show(); Arrange(); Activate(); }
+        private void RestoreShape()
+        {
+            using (var shape = UsageView.Rounded(ClientRectangle, view.Pixels(12)))
+                Region = new Region(shape);
+            // If Windows rejected the rounded mask, a plain rectangle is safer
+            // than an invisible overlay. WinForms disposes the previous Region.
+            if (IsHandleCreated && !WindowRecovery.RegionFits(Handle, ClientSize)) Region = null;
+            Invalidate(true);
+        }
+
+        private static Point RecallPosition(Rectangle area, Size size)
+        {
+            int x = Math.Max(0, (area.Width - size.Width) / 2);
+            int y = Math.Min(area.Height / 12, Math.Max(0, (area.Height - size.Height) / 2));
+            return new Point(area.Left + x, area.Top + y);
+        }
+
+        private void MoveForRecall(Rectangle area)
+        {
+            // Move before measuring DPI, then center the newly fitted window.
+            Location = RecallPosition(area, Size);
+            ArrangeIn(area);
+            Location = RecallPosition(area, Size);
+        }
+
+        private bool ShowHere()
+        {
+            // A recall is a request to keep running, even if the prompt was on another display.
+            if (exitPrompt != null) exitPrompt.DialogResult = DialogResult.Cancel;
+            moving = false;
+            if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+            if (!Visible) Show();
+            if (WindowRecovery.IsCloaked(Handle)) RecreateHandle();
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            MoveForRecall(area);
+            WindowRecovery.Raise(Handle);
+            BringToFront();
+            Activate();
+            Refresh();
+
+            // A modal settings preview must not restore the old monitor on close.
+            var dialog = OwnedForms.OfType<SettingsForm>().FirstOrDefault(f => f.Visible);
+            if (dialog != null)
+            {
+                settingsAnchor = new Point(Right, Top);
+                dialog.Fit(WindowDpi() * Math.Max(100, scale) / 9600f, area);
+                dialog.Location = new Point(area.Left + (area.Width - dialog.Width) / 2,
+                    Math.Min(Bottom + 12, Math.Max(area.Top, area.Bottom - dialog.Height)));
+                dialog.Activate();
+            }
+            if (!WindowRecovery.IsRestored(Handle, area)) return false;
+            Save();
+            return true;
+        }
 
         private void ToggleMode() { SwitchMode(Modes.Next(config.Mode)); }
 
@@ -306,7 +431,7 @@ namespace CodexUsageOverlay
 
         private void Settings()
         {
-            Point anchor = new Point(Right, Top);
+            settingsAnchor = new Point(Right, Top);
             using (var dialog = new SettingsForm(config))
             {
                 dialog.ShowInTaskbar = ShowInTaskbar;
@@ -329,7 +454,7 @@ namespace CodexUsageOverlay
                 ApplyPreferences();
                 if (mode != config.Mode) scroll.Value = 0;
                 if (save) ConfigureSources();
-                Location = new Point(anchor.X - Width, anchor.Y);
+                Location = new Point(settingsAnchor.X - Width, settingsAnchor.Y);
                 Arrange();
                 if (save) { Save(); Tick(false); }
             }
@@ -337,11 +462,60 @@ namespace CodexUsageOverlay
 
         private void Save()
         {
-            config.left = Left;
-            config.right = Right;
-            config.top = Top;
+            if (WindowState == FormWindowState.Normal && !layoutPending && Width > 0 && Height > 0)
+            {
+                config.left = Left;
+                config.right = Right;
+                config.top = Top;
+            }
             try { config.Save(); }
             catch { tray.ShowBalloonTip(3000, WindowTitle, Fields.T("Can't save settings.", "無法儲存設定。"), ToolTipIcon.Warning); }
+        }
+    }
+
+    internal sealed class ExitPrompt : Form
+    {
+        private readonly Font face;
+
+        public ExitPrompt(float scale, Rectangle area)
+        {
+            float factor = Math.Min(scale, Math.Min((area.Width - 32f) / 320, (area.Height - 76f) / 116));
+            Func<int, int> px = n => (int)Math.Round(n * factor);
+            Text = Fields.T("Confirm exit", "確認退出");
+            AutoScaleMode = AutoScaleMode.None;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = ShowIcon = false;
+            BackColor = Dashboard.Background;
+            ForeColor = Dashboard.Ink;
+            Font = face = new Font(Fields.T("Segoe UI", "Microsoft JhengHei UI"), 15f * factor, GraphicsUnit.Pixel);
+            ClientSize = new Size(px(320), px(116));
+            Controls.Add(new Label {
+                Text = Fields.T("Exit Codex Usage Overlay?", "確定要退出用量浮窗嗎？"),
+                Bounds = new Rectangle(px(20), px(12), px(280), px(40)),
+                TextAlign = ContentAlignment.MiddleLeft
+            });
+            var cancel = new Button {
+                Text = Fields.T("Cancel", "取消"), DialogResult = DialogResult.Cancel,
+                Bounds = new Rectangle(px(212), px(64), px(88), px(34)), TabIndex = 0,
+                FlatStyle = FlatStyle.Flat, BackColor = Dashboard.Card
+            };
+            var exit = new Button {
+                Text = Fields.T("Exit", "退出"), DialogResult = DialogResult.OK,
+                Bounds = new Rectangle(px(114), px(64), px(88), px(34)), TabIndex = 1,
+                FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(157, 49, 62)
+            };
+            exit.FlatAppearance.BorderSize = 0;
+            Controls.Add(cancel);
+            Controls.Add(exit);
+            AcceptButton = CancelButton = cancel;
+            ActiveControl = cancel;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing && face != null) face.Dispose();
         }
     }
 

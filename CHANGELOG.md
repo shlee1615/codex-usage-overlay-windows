@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here.
 
+## [1.7.3] - 2026-12-12
+
+- Ask before exiting from the overlay's X, Alt+F4 or the tray menu. Cancel is the default in both languages. Relaunching while the prompt is open dismisses it and restores the overlay.
+
+### Included from 1.7.2
+
+- Repair empty or stale window regions even when the overlay size stays the same. Defer layout while minimized and recover positions lost after a display disconnects.
+- Verify that the existing window can be displayed before confirming a relaunch. Allow a new process to take over when the previous instance exits during startup.
+- Show the taskbar entry by default. Add `--tray-only` for the old behavior and `--diagnose` for a read-only window-state check.
+
+### Included from 1.7.1
+
+- Relaunching the executable or choosing Show overlay restores the existing window near the top center of the primary display, fits it to the working area and saves the new position. CLI status-line updates leave it in place.
+
 ## [1.7.0] - 2026-12-02
 
 - Add a one-line weekly quota view. Distinguish Antigravity's independent pools when they differ.

@@ -163,6 +163,7 @@ function Get-ReachableBounds($layout) {
     return $canvas
 }
 $savedCulture = [Threading.Thread]::CurrentThread.CurrentUICulture
+$exitType = $assembly.GetType('CodexUsageOverlay.ExitPrompt', $true)
 try {
     foreach ($language in 'en-US','zh-TW') {
         $system = if ($language -eq 'en-US') { 'zh-TW' } else { 'en-US' }
@@ -171,6 +172,26 @@ try {
         if ($fields::T('en-US','zh-TW') -ne $system) { throw 'System language not followed.' }
         $fields::Language = if ($language -eq 'en-US') { 'en' } else { 'zh-TW' }
         if ($fields::T('en-US','zh-TW') -ne $language) { throw 'Language override ignored.' }
+        foreach ($factor in 1.0, 1.65, 2.4) {
+            $prompt = [Activator]::CreateInstance($exitType, @([single]$factor, [Drawing.Rectangle]::new(0,0,800,600)))
+            try {
+                $cancel = $prompt.CancelButton
+                $exit = @($prompt.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and
+                    $_.DialogResult -eq [Windows.Forms.DialogResult]::OK })
+                if ($exit.Count -ne 1 -or $cancel.DialogResult -ne [Windows.Forms.DialogResult]::Cancel -or
+                    $prompt.AcceptButton -ne $cancel -or $prompt.ActiveControl -ne $cancel) {
+                    throw 'Exit must be explicit; Enter and Escape should default to Cancel.'
+                }
+                if ($exit[0].Bounds.IntersectsWith($cancel.Bounds)) { throw 'Overlapping exit buttons.' }
+                if (($language -eq 'en-US') -ne ($prompt.Text -eq 'Confirm exit' -and
+                    $cancel.Text -eq 'Cancel' -and $exit[0].Text -eq 'Exit')) { throw 'Exit prompt language mismatch.' }
+                foreach ($c in $prompt.Controls) {
+                    if (!$prompt.ClientRectangle.Contains($c.Bounds)) { throw "Offscreen exit control: $($c.Text)" }
+                    $size = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font)
+                    if ($size.Width -gt $c.Width -or $size.Height -gt $c.Height) { throw "Clipped exit text: $($c.Text)" }
+                }
+            } finally { $prompt.Dispose() }
+        }
         $reports[0] = $reportType::FromCodex($snapshot)
         $settings.Dispose()
         $settings = [Activator]::CreateInstance($assembly.GetType('CodexUsageOverlay.SettingsForm'), @($prefs))
@@ -240,6 +261,69 @@ try {
     $null = $present.Invoke($form, @($reports, $modeType::Minimal, [single]2.4, $small))
     if (!$small.Contains($form.Bounds) -or $form.Height -gt [math]::Ceiling(34 * 2.4)) { throw 'Minimal strip outside display.' }
     Save-Preview $settings 'settings'
+
+    # Exercise the real relocation path without starting any query or saving user settings.
+    $overlayType.GetField('config', $instanceFlags).SetValue($form, $prefs)
+    $overlayType.GetField('scale', $instanceFlags).SetValue($form, 160)
+    $overlayType.GetMethod('ConfigureSources', $instanceFlags).Invoke($form, $null)
+    $sources = $overlayType.GetField('sources', $instanceFlags).GetValue($form)
+    foreach ($source in $sources) {
+        $sampleReport = $reports | Where-Object { $_.Provider -eq $source.Name }
+        $source.GetType().GetProperty('Latest').SetValue($source, $sampleReport, $null)
+    }
+    $recall = $overlayType.GetMethod('MoveForRecall', $instanceFlags)
+    $checkLayout = $overlayType.GetMethod('CheckLayout', $instanceFlags)
+    $restorePosition = $overlayType.GetMethod('RestorePosition', $instanceFlags)
+    $fits = $assembly.GetType('CodexUsageOverlay.WindowRecovery').GetMethod('RegionFits', [Reflection.BindingFlags]'Static,NonPublic')
+    if (!$form.ShowInTaskbar) { throw 'Default window must be discoverable from the taskbar.' }
+    $primary = [Drawing.Rectangle]::new(48,36,800,544)
+    foreach ($mode in [Enum]::GetValues($modeType)) {
+        $prefs.minimal = $mode -eq $modeType::Minimal
+        $prefs.compact = $mode -ne $modeType::Full
+        foreach ($oldX in -2000, 3200) {
+            $form.Location = [Drawing.Point]::new($oldX,-400)
+            $recall.Invoke($form, @($primary))
+            $gap = ($form.Left - $primary.Left) - ($primary.Right - $form.Right)
+            if (!$primary.Contains($form.Bounds) -or [Math]::Abs($gap) -gt 1 -or
+                $form.Top -le $primary.Top -or $form.Top -gt $primary.Top + $primary.Height / 12) {
+                throw "Recall misplaced $mode from $oldX at $($form.Bounds) on $primary"
+            }
+            $first = $form.Bounds
+            # Reproduce a visible, correctly positioned HWND that clips every pixel.
+            # The second layout has the *same* size, so a resize-only repair misses it.
+            $form.Region = [Drawing.Region]::new([Drawing.Rectangle]::Empty)
+            if ($fits.Invoke($null, @($form.Handle,$form.ClientSize))) { throw 'Invalid empty-region fixture.' }
+            $recall.Invoke($form, @($primary))
+            if ($form.Bounds -ne $first) { throw "Repeat recall shifted $mode." }
+            if (!$fits.Invoke($null, @($form.Handle,$form.ClientSize))) { throw "Recall left $mode invisible at unchanged size." }
+        }
+
+        # No user settings or network: call only layout code, not Load, Save or Tick.
+        $prefs.left = -32000
+        $prefs.right = -31000
+        $prefs.top = -32000
+        $restorePosition.Invoke($form, $null)
+        if (!$display.Contains($form.Bounds) -or [math]::Abs(($form.Left - $display.Left) - ($display.Right - $form.Right)) -gt 1) {
+            throw "Startup on a disconnected display did not recover $mode."
+        }
+        $stable = $form.Bounds
+        $form.WindowState = [Windows.Forms.FormWindowState]::Minimized
+        $checkLayout.Invoke($form, @($true))
+        if (!$overlayType.GetField('layoutPending', $instanceFlags).GetValue($form)) { throw 'Minimized layout not deferred.' }
+        $form.WindowState = [Windows.Forms.FormWindowState]::Normal
+        $checkLayout.Invoke($form, @($false))
+        if ($form.Bounds -ne $stable) { throw "Restore shifted $mode." }
+        foreach ($bad in [Drawing.Rectangle]::Empty, [Drawing.Rectangle]::new(0,0,2,2)) {
+            $form.Region = [Drawing.Region]::new($bad)
+            $checkLayout.Invoke($form, @($false))
+            if ($form.Bounds -ne $stable -or !$fits.Invoke($null, @($form.Handle,$form.ClientSize))) {
+                throw "Idle recovery failed for $mode with mask $bad."
+            }
+        }
+    }
+    foreach ($source in $sources) { $source.Dispose() }
+    $result['Recall'] = 'Three modes, repeat recall, invalid region, idle repair, minimized and disconnected display passed'
+    $result['ExitConfirmation'] = 'Cancel default and exit layouts in 2 languages x 3 scales passed'
 } finally {
     $fields::Language = 'auto'
     [Threading.Thread]::CurrentThread.CurrentUICulture = $savedCulture
